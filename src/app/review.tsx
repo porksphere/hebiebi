@@ -59,10 +59,12 @@ export default function ReviewScreen() {
     phase.kind === 'graded' ? closeEnough(phase.result) : null,
   );
   const shake = useRef(new Animated.Value(0)).current;
-  const keyboardSpace = useKeyboardSpace();
+  const keyboardSpace = useKeyboardSpace('review');
   const arrive = useArrive();
   /** The item just finished, lifting away over the next one (see LiftAway). */
-  const [lifting, setLifting] = useState<{ id: number; subject: Subject } | null>(null);
+  const [lifting, setLifting] = useState<{ id: number; subject: Subject; height: number | null } | null>(null);
+  /** How tall the characters came out: on a short screen they shrink to fit (see `styles.hero`). */
+  const glyphHeight = useRef<number | null>(null);
   const endLift = useCallback(() => setLifting(null), []);
   const playArrive = arrive.play;
   const liftingId = lifting?.id;
@@ -172,7 +174,7 @@ export default function ReviewScreen() {
   function goNext() {
     // A finished item lifts away as the next one arrives.
     if (graded?.completedItem && item) {
-      setLifting({ id: item.assignmentId, subject: item.subject });
+      setLifting({ id: item.assignmentId, subject: item.subject, height: glyphHeight.current });
     }
     haptics.next();
     session.next();
@@ -298,7 +300,11 @@ export default function ReviewScreen() {
 
   if (session.loading || session.error || session.empty) {
     return (
-      <View style={[styles.center, { backgroundColor: theme.background }]}>
+      <View
+        style={[
+          styles.center,
+          { backgroundColor: theme.background, paddingLeft: spacing.lg + insets.left, paddingRight: spacing.lg + insets.right },
+        ]}>
         {header('Reviews', { leading: session.loading ? 'minimize' : 'close' })}
         {session.loading ? (
           <>
@@ -403,16 +409,26 @@ export default function ReviewScreen() {
           style={styles.hero}
           onLayout={__DEV__ ? (e) => logLayout('hero', e.nativeEvent.layout) : undefined}>
           {srsChange && doneItem ? <SrsToast key={doneItem.assignmentId} {...srsChange} /> : null}
+          {/* The SRS pill's lane: kept whether or not a pill is showing, so the pill never moves or
+              resizes anything. See `styles.hero`. */}
+          <View style={[styles.heroSpace, session.showSrsChange ? styles.srsLane : null]} />
           <View style={styles.heroStack}>
             {/* Hold the characters to take back an answer: slow on purpose, so it's never an accident. */}
             <HoldToUndo enabled={!!graded} onUndo={undo} ringColor={theme.surface}>
-              <Animated.View style={arrive.style}>
+              <Animated.View
+                style={[styles.glyph, arrive.style]}
+                onLayout={(e) => {
+                  glyphHeight.current = e.nativeEvent.layout.height;
+                }}>
                 <SubjectCharacters subject={item.subject} color={theme.text} size={112} />
               </Animated.View>
             </HoldToUndo>
             {lifting ? (
               <LiftAway key={lifting.id} onDone={endLift}>
-                <SubjectCharacters subject={lifting.subject} color={theme.text} size={112} />
+                {/* As tall as it was when it was the item, so it lifts away at the size it had. */}
+                <View style={[styles.glyph, lifting.height ? { height: lifting.height } : null]}>
+                  <SubjectCharacters subject={lifting.subject} color={theme.text} size={112} />
+                </View>
               </LiftAway>
             ) : null}
             {/* After a miss, the right answer, big, right under the characters. Positioned out of
@@ -429,6 +445,7 @@ export default function ReviewScreen() {
               </FitText>
             ) : null}
           </View>
+          <View style={[styles.heroSpace, session.showSrsChange ? styles.srsLaneMatch : null]} />
         </View>
 
         <View
@@ -524,7 +541,8 @@ function SrsToast({ from, to }: { from: number; to: number }) {
             transform: [{ translateY: t.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }],
           },
         ]}>
-        <Text style={[styles.srsToastText, { color }]}>
+        {/* The pill is a fixed height (its lane is), so its text only grows so far. */}
+        <Text style={[styles.srsToastText, { color }]} maxFontSizeMultiplier={1.5} numberOfLines={1}>
           {up ? '↑ ' : down ? '↓ ' : ''}
           {stageName(to)}
         </Text>
@@ -565,6 +583,11 @@ function ActionButton({
   );
 }
 
+/** The SRS pill: how far below the header it floats, and its height. */
+const SRS_PILL_TOP = spacing.sm;
+const SRS_PILL_HEIGHT = 34;
+const SRS_LANE = SRS_PILL_TOP + SRS_PILL_HEIGHT;
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
   progress: { fontSize: 17, fontWeight: '600' },
@@ -572,9 +595,16 @@ const styles = StyleSheet.create({
   centerText: { fontSize: 17, textAlign: 'center' },
   pill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 20, paddingVertical: 10 },
 
-  hero: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },
+  // The characters between two spacers that share what's left over, so they sit in the middle. Each
+  // spacer starts as tall as the SRS pill's lane (`srsLane`), so with room to spare they stay equal
+  // and the middle is where it would be with no lane. As room runs out the bottom one gives way
+  // first, the top one never does, and only then do the characters shrink to fit
+  // (`adjustsFontSizeToFit`) rather than run under the pill.
+  hero: { flex: 1, alignItems: 'center', paddingHorizontal: spacing.md },
+  heroSpace: { flexGrow: 1, flexShrink: 0, flexBasis: 0 },
   // Centres the lifting characters (absolutely positioned) over the arriving ones.
-  heroStack: { alignItems: 'center', justifyContent: 'center' },
+  heroStack: { flexShrink: 1, alignItems: 'center', justifyContent: 'center' },
+  glyph: { justifyContent: 'center' },
   correction: { position: 'absolute', top: '100%', marginTop: spacing.sm },
   correctionText: { fontSize: 28, fontWeight: '600', textAlign: 'center' },
 
@@ -585,15 +615,23 @@ const styles = StyleSheet.create({
   // A fixed height, not just a space when empty: on web a line of only a space collapses to
   // nothing, so the first message pushed everything above it up.
   message: { fontSize: 15, lineHeight: 20, height: 20, textAlign: 'center' },
-  // Over the layout, not in it, so its coming and going moves nothing.
-  srsToastLayer: { position: 'absolute', top: spacing.md, left: 0, right: 0, alignItems: 'center' },
+  // Over the layout, not in it, so its coming and going moves nothing. Its lane at the top of the
+  // hero (`srsLane`) is kept clear for it all the time.
+  srsToastLayer: { position: 'absolute', top: SRS_PILL_TOP, left: 0, right: 0, alignItems: 'center' },
   srsToast: {
+    height: SRS_PILL_HEIGHT,
+    justifyContent: 'center',
     borderWidth: 1.5,
     borderRadius: 999,
     paddingHorizontal: 14,
-    paddingVertical: 6,
   },
   srsToastText: { fontSize: 15, fontWeight: '600' },
+  // The pill and the space above it. Nothing more below it: the characters' own line has headroom
+  // over the ink.
+  srsLane: { flexBasis: SRS_LANE },
+  // Its match under the characters. It shrinks in proportion to `flexShrink`, so a big one empties
+  // it before the characters lose anything to speak of.
+  srsLaneMatch: { flexBasis: SRS_LANE, flexShrink: 1000 },
   actions: { flexDirection: 'row', gap: spacing.sm },
   action: { flex: 1, borderWidth: 1, borderRadius: 999, paddingVertical: 11, alignItems: 'center' },
   actionText: { fontSize: 15, fontWeight: '600' },

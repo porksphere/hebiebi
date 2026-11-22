@@ -26,10 +26,10 @@ const SYNONYM_MAX = 64;
 export default function EditMineScreen() {
   const theme = useTheme();
   const gutters = useGutters();
-  const keyboardSpace = useKeyboardSpace();
   const params = useLocalSearchParams<{ id: string; field: string }>();
   const id = Number(params.id);
   const field: Field = params.field === 'meaning_note' || params.field === 'reading_note' ? params.field : 'synonyms';
+  const keyboardSpace = useKeyboardSpace(field === 'synonyms' ? 'synonyms' : 'note');
   const progress = useSubjectProgress(id);
   const save = useSaveStudyMaterial(id);
   const session = useReviewSession();
