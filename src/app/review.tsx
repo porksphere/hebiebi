@@ -72,6 +72,12 @@ export default function ReviewScreen() {
     if (liftingId !== undefined) playArrive();
   }, [liftingId, playArrive]);
   const window = useWindowDimensions();
+  // A folded phone's cover screen: the system keeps a bar down one side and puts the header's
+  // buttons in it, which leaves the header's row holding the title alone, a tenth of a short
+  // screen. There the header goes see-through, the screen runs up under it, and the title is drawn
+  // here, tight to the top (`ownTitle` below), which also centres it over the content rather than
+  // the window.
+  const titleInContent = Platform.OS === 'ios' && window.height > window.width && insets.left + insets.right > 0;
 
   // Opening this screen starts a session, or picks up the one that's minimised.
   const { start } = session;
@@ -249,22 +255,28 @@ export default function ReviewScreen() {
       wrapUp = false,
       background = theme.background,
       titleView,
+      inContent = false,
     }: {
       leading?: 'minimize' | 'close';
       wrapUp?: boolean;
       background?: string;
       /** Drawn in place of `title`, which is still what's read out. */
       titleView?: ReactNode;
+      /** The caller draws the title itself (`ownTitle`), under a see-through header with none. */
+      inContent?: boolean;
     } = {},
   ) => (
     <>
       <Stack.Screen
         options={{
-          title,
-          headerTitle: titleView ? () => titleView : undefined,
+          title: inContent ? '' : title,
+          headerTitle: titleView && !inContent ? () => titleView : undefined,
           headerTitleAlign: 'center',
           headerShadowVisible: false,
-          headerStyle: { backgroundColor: background },
+          // Changing this on a mounted screen is safe, unlike `headerShown`: it only changes how
+          // far down react-native-screens pads the content.
+          headerTransparent: inContent,
+          headerStyle: { backgroundColor: inContent ? 'transparent' : background },
           headerTintColor: theme.text,
         }}
       />
@@ -298,6 +310,18 @@ export default function ReviewScreen() {
     </>
   );
 
+  /** The title, drawn here instead of in the header (see `titleInContent`). */
+  const ownTitle = (label: string, children: ReactNode) => (
+    <Text
+      style={[styles.progress, styles.ownTitle, { color: theme.text }]}
+      numberOfLines={1}
+      maxFontSizeMultiplier={1.2}
+      accessibilityRole="header"
+      accessibilityLabel={label}>
+      {children}
+    </Text>
+  );
+
   if (session.loading || session.error || session.empty) {
     return (
       <View
@@ -305,7 +329,13 @@ export default function ReviewScreen() {
           styles.center,
           { backgroundColor: theme.background, paddingLeft: spacing.lg + insets.left, paddingRight: spacing.lg + insets.right },
         ]}>
-        {header('Reviews', { leading: session.loading ? 'minimize' : 'close' })}
+        {header('Reviews', { leading: session.loading ? 'minimize' : 'close', inContent: titleInContent })}
+        {titleInContent ? (
+          // Where the question's title will be, so it doesn't move when the reviews arrive.
+          <View style={[styles.ownTitleFloating, { top: insets.top + spacing.sm, left: insets.left, right: insets.right }]}>
+            {ownTitle('Reviews', 'Reviews')}
+          </View>
+        ) : null}
         {session.loading ? (
           <>
             <ActivityIndicator color={theme.textSecondary} />
@@ -380,6 +410,14 @@ export default function ReviewScreen() {
     ? blend(theme.background, gradeColor, dark ? 0.22 : 0.16)
     : blend(theme.background, typeColor, isReading ? (dark ? 0.24 : 0.16) : dark ? 0.1 : 0.06);
 
+  const progressLabel = `${progressLead ? `${progressLead}, ` : ''}${stats.remaining} left`;
+  const progress = (
+    <>
+      {progressLead ? <Text style={{ color: theme.textSecondary }}>{progressLead} · </Text> : null}
+      {stats.remaining} left
+    </>
+  );
+
   return (
     // The keyboard's room is always kept (lib/keyboard-space.ts), whether it's up or not, so
     // nothing slides when it hides for Item Info and comes back.
@@ -388,22 +426,24 @@ export default function ReviewScreen() {
         style={[
           styles.root,
           {
+            paddingTop: titleInContent ? insets.top + spacing.sm : 0,
             paddingBottom: Math.max(insets.bottom, keyboardSpace),
             paddingLeft: insets.left,
             paddingRight: insets.right,
           },
         ]}>
-        {header(`${progressLead ? `${progressLead}, ` : ''}${stats.remaining} left`, {
+        {header(progressLabel, {
           leading: 'minimize',
           wrapUp: true,
           background: screenBg,
+          inContent: titleInContent,
           titleView: (
             <Text style={[styles.progress, { color: theme.text }]} numberOfLines={1}>
-              {progressLead ? <Text style={{ color: theme.textSecondary }}>{progressLead} · </Text> : null}
-              {stats.remaining} left
+              {progress}
             </Text>
           ),
         })}
+        {titleInContent ? ownTitle(progressLabel, progress) : null}
 
         <View
           style={styles.hero}
@@ -591,6 +631,10 @@ const SRS_LANE = SRS_PILL_TOP + SRS_PILL_HEIGHT;
 const styles = StyleSheet.create({
   root: { flex: 1 },
   progress: { fontSize: 17, fontWeight: '600' },
+  // The title when it's drawn in the content: one line and no more room than that. The hero below
+  // starts with the SRS pill's lane, which has its own space above it.
+  ownTitle: { lineHeight: 22, textAlign: 'center', paddingHorizontal: spacing.md },
+  ownTitleFloating: { position: 'absolute' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.lg },
   centerText: { fontSize: 17, textAlign: 'center' },
   pill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 20, paddingVertical: 10 },

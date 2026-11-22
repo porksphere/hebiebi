@@ -64,7 +64,8 @@ Hebiebi: an unofficial WaniKani client. iOS first; Android should keep working b
 - Side margins come from `useGutters()` (`src/theme`): 16 plus the side safe-area inset (the nav
   bar down the side of a folded phone). Content stays inside them. Only things that scroll
   sideways, backgrounds, Today's big kanji, and list dividers (to the trailing edge, as native
-  lists do) go past.
+  lists do) go past. With such a side bar the header's buttons sit in it, so the review
+  screen makes its header see-through and draws the title itself, to get the header's row back.
 - Not in the API, so read from the public item page (`document_url`) and cached on the phone by
   `src/lib/wanikani/subject-page-cache.ts`: radical illustrations and vocabulary Patterns of Use.
   Undocumented HTML, so any failure just means it's not shown.
