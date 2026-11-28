@@ -62,9 +62,10 @@ export default function ReviewScreen() {
   const keyboardSpace = useKeyboardSpace('review');
   const arrive = useArrive();
   /** The item just finished, lifting away over the next one (see LiftAway). */
-  const [lifting, setLifting] = useState<{ id: number; subject: Subject; height: number | null } | null>(null);
-  /** How tall the characters came out: on a short screen they shrink to fit (see `styles.hero`). */
-  const glyphHeight = useRef<number | null>(null);
+  const [lifting, setLifting] = useState<{ id: number; subject: Subject; box: number } | null>(null);
+  /** How tall the hero is, which sets how big the characters can be (see `glyphBox` below). */
+  const [heroHeight, setHeroHeight] = useState<number | null>(null);
+  const glyphBoxRef = useRef(GLYPH_BOX);
   const endLift = useCallback(() => setLifting(null), []);
   const playArrive = arrive.play;
   const liftingId = lifting?.id;
@@ -180,7 +181,7 @@ export default function ReviewScreen() {
   function goNext() {
     // A finished item lifts away as the next one arrives.
     if (graded?.completedItem && item) {
-      setLifting({ id: item.assignmentId, subject: item.subject, height: glyphHeight.current });
+      setLifting({ id: item.assignmentId, subject: item.subject, box: glyphBoxRef.current });
     }
     haptics.next();
     session.next();
@@ -394,6 +395,15 @@ export default function ReviewScreen() {
       ? { from: doneItem.srsStage, to: nextStage(doneItem.srsStage, doneItem.incorrectMeaning, doneItem.incorrectReading) }
       : null;
 
+  // The characters' box: full size where there's room, otherwise whatever the hero has left under
+  // the SRS pill's lane, with a little air below. Sized here rather than left to shrink in the
+  // layout, because an image-only radical is a fixed-size picture that wouldn't. The hero's height
+  // only changes with the window or the keyboard's room, so neither does this.
+  const lane = session.showSrsChange ? SRS_LANE : 0;
+  const glyphBox =
+    heroHeight === null ? GLYPH_BOX : Math.max(0, Math.min(GLYPH_BOX, Math.floor(heroHeight - lane - spacing.sm)));
+  glyphBoxRef.current = glyphBox;
+
   const correction = graded && !graded.correct ? correctAnswers(item.subject, question.type).join(', ') : null;
 
   // The page wash: before Enter, the whole screen takes the item type's WaniKani colour with
@@ -447,7 +457,11 @@ export default function ReviewScreen() {
 
         <View
           style={styles.hero}
-          onLayout={__DEV__ ? (e) => logLayout('hero', e.nativeEvent.layout) : undefined}>
+          onLayout={(e) => {
+            const { height } = e.nativeEvent.layout;
+            setHeroHeight((h) => (h !== null && Math.abs(h - height) < 1 ? h : height));
+            if (__DEV__) logLayout('hero', e.nativeEvent.layout);
+          }}>
           {srsChange && doneItem ? <SrsToast key={doneItem.assignmentId} {...srsChange} /> : null}
           {/* The SRS pill's lane: kept whether or not a pill is showing, so the pill never moves or
               resizes anything. See `styles.hero`. */}
@@ -455,19 +469,15 @@ export default function ReviewScreen() {
           <View style={styles.heroStack}>
             {/* Hold the characters to take back an answer: slow on purpose, so it's never an accident. */}
             <HoldToUndo enabled={!!graded} onUndo={undo} ringColor={theme.surface}>
-              <Animated.View
-                style={[styles.glyph, arrive.style]}
-                onLayout={(e) => {
-                  glyphHeight.current = e.nativeEvent.layout.height;
-                }}>
-                <SubjectCharacters subject={item.subject} color={theme.text} size={112} />
+              <Animated.View style={[styles.glyph, { height: glyphBox }, arrive.style]}>
+                <SubjectCharacters subject={item.subject} color={theme.text} size={glyphBox / GLYPH_LINE} />
               </Animated.View>
             </HoldToUndo>
             {lifting ? (
               <LiftAway key={lifting.id} onDone={endLift}>
                 {/* As tall as it was when it was the item, so it lifts away at the size it had. */}
-                <View style={[styles.glyph, lifting.height ? { height: lifting.height } : null]}>
-                  <SubjectCharacters subject={lifting.subject} color={theme.text} size={112} />
+                <View style={[styles.glyph, { height: lifting.box }]}>
+                  <SubjectCharacters subject={lifting.subject} color={theme.text} size={lifting.box / GLYPH_LINE} />
                 </View>
               </LiftAway>
             ) : null}
@@ -627,6 +637,9 @@ function ActionButton({
 const SRS_PILL_TOP = spacing.sm;
 const SRS_PILL_HEIGHT = 34;
 const SRS_LANE = SRS_PILL_TOP + SRS_PILL_HEIGHT;
+/** The characters at full size: 112 points, in a box a line tall (`GLYPH_LINE` times that). */
+const GLYPH_LINE = 1.2;
+const GLYPH_BOX = Math.round(112 * GLYPH_LINE);
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
@@ -642,13 +655,13 @@ const styles = StyleSheet.create({
   // The characters between two spacers that share what's left over, so they sit in the middle. Each
   // spacer starts as tall as the SRS pill's lane (`srsLane`), so with room to spare they stay equal
   // and the middle is where it would be with no lane. As room runs out the bottom one gives way
-  // first, the top one never does, and only then do the characters shrink to fit
-  // (`adjustsFontSizeToFit`) rather than run under the pill.
+  // first; the top one never does, and the characters are sized to fit what's left (`glyphBox`), so
+  // they never run under the pill.
   hero: { flex: 1, alignItems: 'center', paddingHorizontal: spacing.md },
   heroSpace: { flexGrow: 1, flexShrink: 0, flexBasis: 0 },
   // Centres the lifting characters (absolutely positioned) over the arriving ones.
-  heroStack: { flexShrink: 1, alignItems: 'center', justifyContent: 'center' },
-  glyph: { justifyContent: 'center' },
+  heroStack: { alignItems: 'center', justifyContent: 'center' },
+  glyph: { alignItems: 'center', justifyContent: 'center' },
   correction: { position: 'absolute', top: '100%', marginTop: spacing.sm },
   correctionText: { fontSize: 28, fontWeight: '600', textAlign: 'center' },
 
